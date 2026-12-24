@@ -13,7 +13,7 @@ from PIL import Image, ImageOps, ImageStat
 EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic"}
 SKIP_FOLDERS = {"$recycle.bin", "system volume information", "node_modules", "appdata"}
 ONLINE_ONLY = 0x400000  # Windows marks OneDrive files that aren't downloaded; reading one downloads it
-LOOKALIKE_LIMIT = 16  # how many of the 256 fingerprint bits may differ
+LOOKALIKE_LIMIT = 12  # how many of the 256 fingerprint bits may differ
 
 
 @dataclass

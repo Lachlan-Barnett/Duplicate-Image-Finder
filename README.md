@@ -39,3 +39,11 @@ py duplicate_image_finder.py
 ```
 py test_finder.py
 ```
+
+## Build the exe
+
+The exe isn't in the repo. Run this again after changing the code (needs `pip install pyinstaller`):
+
+```
+py -m PyInstaller --onefile --windowed --name "Duplicate Image Finder" --distpath . duplicate_image_finder.py
+```
