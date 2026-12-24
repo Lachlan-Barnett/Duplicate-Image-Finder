@@ -31,6 +31,7 @@ class App(tk.Tk):
     def __init__(self, folders):
         super().__init__()
         self.title("Duplicate Image Finder")
+        self.iconbitmap(default=sys.executable if getattr(sys, "frozen", False) else os.path.join(os.path.dirname(os.path.abspath(__file__)), "icon.ico"))
         self.geometry("1150x720")
         self.minsize(800, 500)
         self.folders = [os.path.abspath(f) for f in folders]
@@ -57,8 +58,11 @@ class App(tk.Tk):
         self.status.pack(side="left")
         self.remove_button = ttk.Button(bottom, text="Remove ticked", command=self.remove)
         self.remove_button.pack(side="right")
-        self.tick_button = ttk.Button(bottom, text="Tick all extra copies", command=self.tick_extras)
+        self.tick_button = ttk.Button(bottom, text="Tick all extra copies", command=lambda: self.tick_all(finder.extra_copies))
         self.tick_button.pack(side="right", padx=8)
+        self.smaller_button = ttk.Button(bottom, text="Tick smaller copies",
+                                         command=lambda: self.tick_all(finder.smaller_copies))
+        self.smaller_button.pack(side="right")
 
         middle = ttk.PanedWindow(self, orient="horizontal")
         middle.pack(fill="both", expand=True, padx=8)
@@ -121,7 +125,8 @@ class App(tk.Tk):
             widget["state"] = "disabled" if self.busy else "normal"
         self.scan_button["text"] = "Stop" if self.busy else "Scan"
         self.scan_button["state"] = "normal" if self.folders else "disabled"
-        self.tick_button["state"] = "normal" if self.groups and not self.busy else "disabled"
+        for widget in (self.tick_button, self.smaller_button):
+            widget["state"] = "normal" if self.groups and not self.busy else "disabled"
         self.remove_button["state"] = "normal" if self.ticked and not self.busy else "disabled"
         self.remove_button["text"] = f"Remove {len(self.ticked)} ticked"
 
@@ -257,8 +262,8 @@ class App(tk.Tk):
         (self.ticked.add if on else self.ticked.discard)(path)
         self.refresh()
 
-    def tick_extras(self):
-        self.ticked |= {p.path for group in self.groups for p in finder.extra_copies(group)}
+    def tick_all(self, choose):
+        self.ticked |= {p.path for group in self.groups for p in choose(group)}
         self.show_group()
         self.refresh()
 

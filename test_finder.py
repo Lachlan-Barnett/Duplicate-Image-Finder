@@ -65,8 +65,11 @@ def shot(name, time="1", image=None, converted=False):
 with tempfile.TemporaryDirectory() as shots:
     red = Image.merge("RGB", [c.point(lambda v, add=add: min(255, v + add)) for c, add in zip(picture(9).split(), (40, 0, 0))])
     heic, jpg = shot("a.heic"), shot("b.jpg")
-    others = [shot("edit.jpg", image=red), shot("burst.jpg", "2"), shot("unknown.jpg", None)]
+    others = [shot("edit.jpg", image=red), shot("crop.jpg", image=picture(9).crop((0, 0, 800, 400))), shot("burst.jpg", "2"), shot("unknown.jpg", None)]
     assert finder.extra_copies(sorted([jpg, heic, *others], key=finder.keep_order)) == [jpg]
+    small = shot("small.jpg", None, picture(9).resize((400, 300)))
+    small_red = shot("small red.jpg", None, red.resize((400, 300)))
+    assert finder.smaller_copies([heic, jpg, *others, small, small_red]) == [small]
     stuck = shot("stuck.jpg", converted=True)
     assert finder.extra_copies([heic, jpg, stuck]) == [heic, jpg]  # one that can't be removed doesn't block the rest
     assert finder.extra_copies([stuck, shot("stuck2.jpg", converted=True)]) == []

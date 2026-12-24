@@ -20,7 +20,7 @@ EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff",
 SKIP_FOLDERS = {"$recycle.bin", "system volume information", "node_modules", "appdata"}
 ONLINE_ONLY = 0x400000  # Windows marks OneDrive files that aren't downloaded; reading one downloads it
 LOOKALIKE_LIMIT = 12  # how many of the 256 fingerprint bits may differ
-COLOUR_LIMIT = 8  # how far (out of 255) any area's colour may differ in the same shot
+COLOUR_LIMIT = 16  # how far (out of 255) any area's colour may differ in the same shot. Real copies reach 9, edits start near 60
 
 
 @dataclass
@@ -186,19 +186,23 @@ def find_groups(folders, lookalikes=True, progress=lambda text, done, total: Non
     if lookalikes:
         # Compare with the first picture of each group only, so a chain of small changes can't join different photos.
         # shortcut: compares every pair, fine to about 20,000 images; use a BK-tree beyond that.
-        merged = []
+        merged, shots = [], defaultdict(list)
         sets.sort(key=lambda same: keep_order(same[0]))
         for done, same in enumerate(sets, 1):
             if cancelled():
                 raise Cancelled
             mark = same[0].fingerprint
-            home = None
-            if mark is not None:
+            # The same shot first, or a burst photo that looks alike could claim it.
+            home = next((g for photo, g in shots[same[0].taken] if same_photo(photo, same[0])), None)
+            if home is None and mark is not None:
                 home = next((g for m, g in merged if m is not None and (m ^ mark).bit_count() <= LOOKALIKE_LIMIT), None)
             if home is None:
-                merged.append((mark, list(same)))
+                home = list(same)
+                merged.append((mark, home))
             else:
                 home.extend(same)
+            if same[0].taken:
+                shots[same[0].taken].append((same[0], home))
             if done % 200 == 0:
                 progress("Matching lookalikes", done, len(sets))
         sets = [group for _, group in merged]
@@ -214,10 +218,16 @@ def same_photo(a, b):
     """An exact copy, or the same shot saved in another format. Edits, crops and burst shots don't count."""
     if a.digest and a.digest == b.digest:
         return True
-    if not a.taken or a.taken != b.taken or a.fingerprint is None or b.fingerprint is None:
+    if not a.taken or a.taken != b.taken:
         return False
-    return ((a.fingerprint ^ b.fingerprint).bit_count() <= LOOKALIKE_LIMIT
-            and max(abs(x - y) for x, y in zip(a.colours, b.colours)) <= COLOUR_LIMIT)
+    return same_look(a, b)
+
+
+def same_look(a, b):
+    """The same shape and colours, so not cropped, turned or edited."""
+    if not a.colours or not b.colours or abs(a.width * b.height - b.width * a.height) > 0.01 * a.width * b.height:
+        return False
+    return max(abs(x - y) for x, y in zip(a.colours, b.colours)) <= COLOUR_LIMIT
 
 
 def extra_copies(group):
@@ -227,6 +237,12 @@ def extra_copies(group):
         if not photo.converted:
             (extra if any(same_photo(photo, k) for k in kept) else kept).append(photo)
     return extra
+
+
+def smaller_copies(group):
+    """Lower quality versions of the best one, like those messaging apps save. A burst shot could slip in."""
+    best = group[0]
+    return [p for p in group if not p.converted and p.width * p.height < best.width * best.height and same_look(best, p)]
 
 
 def unchanged(photo):

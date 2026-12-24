@@ -18,7 +18,8 @@ py duplicate_image_finder.py
 
 1. **Add folder** as many times as you like, or **Add phone**, then **Scan**. Add both to compare a phone with the PC.
 2. Pick a group on the left. Double-click a photo to open it.
-3. Tick **Remove** on the ones you don't want, or use **Tick all extra copies**. It ticks exact copies, and the same shot saved in another format (same camera, same split second, same picture and colours). Other lookalikes are left for you to decide.
+3. Tick **Remove** on the ones you don't want, or use **Tick all extra copies**. It ticks exact copies, and the same shot saved in another format (same camera, same split second, same colours).
+   **Tick smaller copies** ticks lower quality versions, like those messaging apps save. Look through these first, because a burst shot can slip in.
    Click a column header to sort the list, and again to reverse it.
 4. **Remove ticked**.
 
@@ -55,5 +56,5 @@ py test_finder.py
 The exe isn't in the repo. Run this again after changing the code (needs `pip install pyinstaller`):
 
 ```
-py -m PyInstaller --onefile --windowed --name "Duplicate Image Finder" --distpath . duplicate_image_finder.py
+py -m PyInstaller --onefile --windowed --icon icon.ico --name "Duplicate Image Finder" --distpath . duplicate_image_finder.py
 ```
