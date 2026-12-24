@@ -71,6 +71,7 @@ with tempfile.TemporaryDirectory() as shots:
     small_red = shot("small red.jpg", None, red.resize((400, 300)))
     assert finder.smaller_copies([heic, jpg, *others, small, small_red]) == [small]
     stuck = shot("stuck.jpg", converted=True)
+    assert finder.all_but_best([heic, stuck, jpg, small_red]) == [jpg, small_red]
     assert finder.extra_copies([heic, jpg, stuck]) == [heic, jpg]  # one that can't be removed doesn't block the rest
     assert finder.extra_copies([stuck, shot("stuck2.jpg", converted=True)]) == []
 

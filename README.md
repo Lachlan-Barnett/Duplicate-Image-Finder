@@ -20,6 +20,7 @@ py duplicate_image_finder.py
 2. Pick a group on the left. Double-click a photo to open it.
 3. Tick **Remove** on the ones you don't want, or use **Tick all extra copies**. It ticks exact copies, and the same shot saved in another format (same camera, same split second, same colours).
    **Tick smaller copies** ticks lower quality versions, like those messaging apps save. Look through these first, because a burst shot can slip in.
+   **Tick all but suggested** ticks everything in the list except each **Suggested keep**. That includes edited versions and different shots, so check the list first.
    Click a column header to sort the list, and again to reverse it.
 4. **Remove ticked**.
 

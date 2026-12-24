@@ -245,6 +245,10 @@ def smaller_copies(group):
     return [p for p in group if not p.converted and p.width * p.height < best.width * best.height and same_look(best, p)]
 
 
+def all_but_best(group):
+    return [p for p in group[1:] if not p.converted]
+
+
 def unchanged(photo):
     if photo.phone_id:
         return True  # too slow to check here; move_off_phone reads it again before deleting anything

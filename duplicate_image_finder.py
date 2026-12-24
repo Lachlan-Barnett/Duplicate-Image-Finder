@@ -63,6 +63,9 @@ class App(tk.Tk):
         self.smaller_button = ttk.Button(bottom, text="Tick smaller copies",
                                          command=lambda: self.tick_all(finder.smaller_copies))
         self.smaller_button.pack(side="right")
+        self.rest_button = ttk.Button(bottom, text="Tick all but suggested",
+                                      command=lambda: self.tick_all(finder.all_but_best))
+        self.rest_button.pack(side="right", padx=8)
 
         middle = ttk.PanedWindow(self, orient="horizontal")
         middle.pack(fill="both", expand=True, padx=8)
@@ -125,7 +128,7 @@ class App(tk.Tk):
             widget["state"] = "disabled" if self.busy else "normal"
         self.scan_button["text"] = "Stop" if self.busy else "Scan"
         self.scan_button["state"] = "normal" if self.folders else "disabled"
-        for widget in (self.tick_button, self.smaller_button):
+        for widget in (self.tick_button, self.smaller_button, self.rest_button):
             widget["state"] = "normal" if self.groups and not self.busy else "disabled"
         self.remove_button["state"] = "normal" if self.ticked and not self.busy else "disabled"
         self.remove_button["text"] = f"Remove {len(self.ticked)} ticked"
@@ -264,6 +267,8 @@ class App(tk.Tk):
 
     def tick_all(self, choose):
         self.ticked |= {p.path for group in self.groups for p in choose(group)}
+        if choose == finder.all_but_best:
+            self.ticked -= {group[0].path for group in self.groups}
         self.show_group()
         self.refresh()
 
