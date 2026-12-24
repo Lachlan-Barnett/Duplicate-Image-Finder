@@ -1,1 +1,3 @@
 Pillow>=10
+pillow-heif
+pywin32

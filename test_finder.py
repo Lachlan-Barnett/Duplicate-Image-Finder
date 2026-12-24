@@ -1,4 +1,5 @@
 """Run: py test_finder.py"""
+import io
 import os
 import random
 import shutil
@@ -47,4 +48,45 @@ with tempfile.TemporaryDirectory() as folder:
 
     assert finder.recycle([copy, at("small.png")]) == [] and os.path.exists(at("Beach.jpg"))
     assert finder.recycle([]) == []
+
+# A pretend phone: id -> (size it reports, bytes it sends)
+def jpeg(seed):
+    data = io.BytesIO()
+    picture(seed).save(data, "JPEG")
+    return data.getvalue()
+
+
+one, two = jpeg(5), jpeg(6)
+store = {"a": (len(one), one), "b": (len(one), one), "heic": (len(two) * 3, two), "heic copy": (len(two) * 3, two)}
+name = finder.phone.PREFIX + "Test"
+
+
+def fake_read(ids):
+    if ids[0] not in store:
+        raise OSError
+    return store[ids[0]][1]
+
+
+finder.phone.files = lambda *_: [(f"{name}\\{k}.jpg", [k], size, 0) for k, (size, _) in store.items()]
+finder.phone.read = fake_read
+finder.phone.delete = lambda ids: bool(store.pop(ids[0]))
+groups = finder.find_groups([name])
+same = next(g for g in groups if finder.is_exact(g))
+converted = next(g for g in groups if g is not same)
+assert len(groups) == 2 and len(same) == len(converted) == 2 and same[0].preview
+assert not finder.extra_copies(converted) and finder.safe_to_remove(converted, {converted[0].path}) == []
+with tempfile.TemporaryDirectory() as folder:
+    keep, extra = same
+    assert not finder.move_off_phone(converted[0], converted[1:], folder) and not os.listdir(folder)
+    original = store[extra.phone_id[0]]
+    store[extra.phone_id[0]] = (original[0], original[1][:-9])  # cut off halfway
+    assert not finder.move_off_phone(extra, [keep], folder) and extra.phone_id[0] in store
+    store[extra.phone_id[0]] = original
+    kept = store.pop(keep.phone_id[0])
+    assert not finder.move_off_phone(extra, [keep], folder) and extra.phone_id[0] in store  # nothing left to keep
+    store[keep.phone_id[0]] = kept
+    assert finder.move_off_phone(extra, [keep], folder) and extra.phone_id[0] not in store
+    assert open(os.path.join(folder, os.listdir(folder)[0]), "rb").read() == one
+    finder.phone.save(b"x", os.listdir(folder)[0], 0, folder)
+    assert len(os.listdir(folder)) == 2  # never overwrites
 print("All checks passed")

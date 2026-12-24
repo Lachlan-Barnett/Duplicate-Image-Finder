@@ -1,6 +1,7 @@
 """Finds duplicate and lookalike images. No window code here, so it can be tested on its own."""
 import ctypes
 import hashlib
+import io
 import os
 import re
 import stat
@@ -8,9 +9,14 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 
+import pillow_heif
 from PIL import Image, ImageOps, ImageStat
 
-EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic"}
+import phone
+
+pillow_heif.register_heif_opener()
+
+EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic", ".heif"}
 SKIP_FOLDERS = {"$recycle.bin", "system volume information", "node_modules", "appdata"}
 ONLINE_ONLY = 0x400000  # Windows marks OneDrive files that aren't downloaded; reading one downloads it
 LOOKALIKE_LIMIT = 12  # how many of the 256 fingerprint bits may differ
@@ -25,15 +31,22 @@ class Photo:
     fingerprint: int | None = None
     width: int = 0
     height: int = 0
+    phone_id: list | None = None  # set when the photo is on a phone
+    converted: bool = False  # the phone sent a converted copy, not the original
+    preview: bytes = b""  # phone photos only, so showing them doesn't read the phone again
 
 
 class Cancelled(Exception):
     pass
 
 
-def list_photos(folders):
+def list_photos(folders, tick=lambda found: None):
     seen, photos = set(), []
     for folder in folders:
+        if folder.startswith(phone.PREFIX):
+            for path, ids, size, modified in phone.files(folder, EXTENSIONS, lambda: tick(len(photos))):
+                photos.append(Photo(path, size, modified, phone_id=ids))
+            continue
         for root, dirs, files in os.walk(folder):
             dirs[:] = [d for d in dirs if d.lower() not in SKIP_FOLDERS and not d.startswith(".")]
             for name in files:
@@ -58,10 +71,30 @@ def hash_file(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def read_phone(photo):
+    data = phone.read(photo.phone_id)
+    # Phones that store HEIC can hand Windows a JPG instead, and then the size they reported is only a guess.
+    photo.converted = len(data) != photo.size
+    return data
+
+
+def picture_file(photo):
+    """What Pillow should open."""
+    return io.BytesIO(read_phone(photo)) if photo.phone_id else photo.path
+
+
+def make_preview(image):
+    image.draft("RGB", (480, 480))
+    image = ImageOps.exif_transpose(image).convert("RGBA")
+    image.thumbnail((240, 240))
+    return image
+
+
 def read_fingerprint(photo):
     """Shrink to 17x16 grey and note whether each pixel is brighter than the next one."""
     try:
-        with Image.open(photo.path) as image:
+        source = picture_file(photo)
+        with Image.open(source) as image:
             photo.width, photo.height = image.size
             if image.getexif().get(274, 1) >= 5:  # stored sideways
                 photo.width, photo.height = photo.height, photo.width
@@ -69,6 +102,12 @@ def read_fingerprint(photo):
             small = ImageOps.exif_transpose(image).convert("RGBA")
             backing = Image.new("RGBA", small.size, "white")
             grey = Image.alpha_composite(backing, small).convert("L").resize((17, 16), Image.Resampling.BOX)
+        if photo.phone_id:
+            source.seek(0)
+            with Image.open(source) as image:
+                small = io.BytesIO()
+                make_preview(image).save(small, "WEBP")
+                photo.preview = small.getvalue()
     except Exception:  # broken or unsupported image: it can still match as an exact copy
         return
     if ImageStat.Stat(grey).stddev[0] < 4:
@@ -100,15 +139,25 @@ def find_groups(folders, lookalikes=True, progress=lambda text, done, total: Non
                     raise Cancelled
                 progress(text, done, len(items))
 
-    progress("Listing images", 0, 0)
-    photos = list_photos(folders)
+    def listing(found):
+        if cancelled():
+            raise Cancelled
+        progress(f"Listing images, {found:,} found", 0, 0)
+
+    listing(0)
+    photos = list_photos(folders, listing)
     by_size = defaultdict(list)
     for photo in photos:
         by_size[photo.size].append(photo)
 
     def digest(photo):
         try:
-            photo.digest = hash_file(photo.path)
+            if not photo.phone_id:
+                photo.digest = hash_file(photo.path)
+                return
+            data = read_phone(photo)
+            if not photo.converted:  # a converted copy can't prove the originals are the same
+                photo.digest = hashlib.sha256(data).hexdigest()
         except OSError:
             pass
 
@@ -122,6 +171,7 @@ def find_groups(folders, lookalikes=True, progress=lambda text, done, total: Non
     for same in sets:
         for photo in same[1:]:
             photo.fingerprint, photo.width, photo.height = same[0].fingerprint, same[0].width, same[0].height
+            photo.preview = same[0].preview
 
     if lookalikes:
         # Compare with the first picture of each group only, so a chain of small changes can't join different photos.
@@ -161,6 +211,8 @@ def extra_copies(group):
 
 
 def unchanged(photo):
+    if photo.phone_id:
+        return True  # too slow to check here; move_off_phone reads it again before deleting anything
     try:
         info = os.stat(photo.path)
     except OSError:
@@ -173,7 +225,32 @@ def safe_to_remove(group, ticked):
     chosen = [p for p in group if p.path in ticked]
     if not any(unchanged(p) for p in group if p.path not in ticked):
         return []
-    return [p for p in chosen if unchanged(p)]
+    return [p for p in chosen if unchanged(p) and not p.converted]
+
+
+def still_there(photo):
+    """Read a photo that is being kept, to be sure it really is still there."""
+    if not photo.phone_id:
+        return unchanged(photo)
+    try:
+        data = phone.read(photo.phone_id)
+    except OSError:
+        return False
+    return bool(data) and (not photo.digest or hashlib.sha256(data).hexdigest() == photo.digest)
+
+
+def move_off_phone(photo, keepers, folder):
+    """Save a photo to the PC, check it, then delete it from the phone. True if it's gone from the phone."""
+    if not any(still_there(p) for p in keepers):
+        return False
+    try:
+        data = phone.read(photo.phone_id)
+        if len(data) != photo.size or (photo.digest and hashlib.sha256(data).hexdigest() != photo.digest):
+            return False
+        phone.save(data, os.path.basename(photo.path), photo.mtime, folder)
+    except OSError:
+        return False
+    return phone.delete(photo.phone_id)
 
 
 class _FileOperation(ctypes.Structure):
