@@ -5,6 +5,7 @@ import threading
 
 import pythoncom
 import pywintypes
+import win32timezone  # noqa: F401  pywin32 loads this itself for dates, so the exe build misses it unless it is named here
 from win32com.shell import shell, shellcon
 
 PREFIX = "Phone: "
