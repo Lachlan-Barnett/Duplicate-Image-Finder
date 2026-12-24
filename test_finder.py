@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as folder:
     beach = next(g for g in groups if "Beach.jpg" in names(g))
     assert set(names(beach)) == {"Beach.jpg", "IMG_0001.jpg", "small.png", "sideways.jpg"}, names(beach)
     assert len(groups) == 2 and not finder.is_exact(beach)
-    assert names(finder.extra_copies(beach)) == ["IMG_0001.jpg"]  # lookalikes are never picked for you
+    assert names(finder.extra_copies(beach)) == ["IMG_0001.jpg"]  # resized and turned copies are never picked for you
 
     everything = {p.path for p in beach}
     assert finder.safe_to_remove(beach, everything) == []  # one must always stay
@@ -48,6 +48,28 @@ with tempfile.TemporaryDirectory() as folder:
 
     assert finder.recycle([copy, at("small.png")]) == [] and os.path.exists(at("Beach.jpg"))
     assert finder.recycle([]) == []
+
+# The same shot in another format is ticked, but not an edit, a burst shot or a photo without the exact time.
+def shot(name, time="1", image=None, converted=False):
+    exif = Image.Exif()
+    exif[272] = "Camera"
+    if time:
+        exif.get_ifd(0x8769).update({36867: "2026:01:01 10:00:00", 37521: time})
+    path = os.path.join(shots, name)
+    (image or picture(9)).save(path, exif=exif)
+    photo = finder.Photo(path, 1, 0, converted=converted)
+    finder.read_fingerprint(photo)
+    return photo
+
+
+with tempfile.TemporaryDirectory() as shots:
+    red = Image.merge("RGB", [c.point(lambda v, add=add: min(255, v + add)) for c, add in zip(picture(9).split(), (40, 0, 0))])
+    heic, jpg = shot("a.heic"), shot("b.jpg")
+    others = [shot("edit.jpg", image=red), shot("burst.jpg", "2"), shot("unknown.jpg", None)]
+    assert finder.extra_copies(sorted([jpg, heic, *others], key=finder.keep_order)) == [jpg]
+    stuck = shot("stuck.jpg", converted=True)
+    assert finder.extra_copies([heic, jpg, stuck]) == [heic, jpg]  # one that can't be removed doesn't block the rest
+    assert finder.extra_copies([stuck, shot("stuck2.jpg", converted=True)]) == []
 
 # A pretend phone: id -> (size it reports, bytes it sends)
 def jpeg(seed):

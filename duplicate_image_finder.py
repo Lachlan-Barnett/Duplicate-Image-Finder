@@ -2,6 +2,7 @@
 import io
 import os
 import queue
+import re
 import sys
 import tempfile
 import threading
@@ -14,6 +15,16 @@ import finder
 import phone
 
 CARDS_SHOWN = 60
+COLUMNS = {"#0": ("Best one to keep", 230), "kind": ("Match", 80), "count": ("Files", 60)}
+
+
+def name_order(group):
+    """IMG_2 before IMG_10, like File Explorer."""
+    name = os.path.basename(group[0].path).lower()
+    return [(1, 0, part) if n % 2 == 0 else (0, int(part), "") for n, part in enumerate(re.split(r"([0-9]+)", name)) if part]
+
+
+SORTS = {"#0": name_order, "kind": lambda group: not finder.is_exact(group), "count": len}
 
 
 class App(tk.Tk):
@@ -24,6 +35,7 @@ class App(tk.Tk):
         self.minsize(800, 500)
         self.folders = [os.path.abspath(f) for f in folders]
         self.groups, self.ticked, self.pictures = [], set(), []
+        self.sorting = None  # (column, reversed)
         self.messages, self.stop, self.busy = queue.Queue(), threading.Event(), False
         self.lookalikes = tk.BooleanVar(value=True)
 
@@ -45,15 +57,15 @@ class App(tk.Tk):
         self.status.pack(side="left")
         self.remove_button = ttk.Button(bottom, text="Remove ticked", command=self.remove)
         self.remove_button.pack(side="right")
-        self.tick_button = ttk.Button(bottom, text="Tick all extra exact copies", command=self.tick_extras)
+        self.tick_button = ttk.Button(bottom, text="Tick all extra copies", command=self.tick_extras)
         self.tick_button.pack(side="right", padx=8)
 
         middle = ttk.PanedWindow(self, orient="horizontal")
         middle.pack(fill="both", expand=True, padx=8)
         left = ttk.Frame(middle)
         self.tree = ttk.Treeview(left, columns=("kind", "count"), selectmode="browse")
-        for column, text, width in (("#0", "Best one to keep", 230), ("kind", "Match", 80), ("count", "Files", 45)):
-            self.tree.heading(column, text=text)
+        for column, (text, width) in COLUMNS.items():
+            self.tree.heading(column, text=text, command=lambda column=column: self.sort_by(column))
             self.tree.column(column, width=width, stretch=column == "#0")
         bar = ttk.Scrollbar(left, command=self.tree.yview)
         self.tree.configure(yscrollcommand=bar.set)
@@ -148,10 +160,11 @@ class App(tk.Tk):
                 return
             if kind == "done":
                 self.groups = value
+                self.sort_groups()
                 spare = sum(p.size for g in value for p in finder.extra_copies(g)) / 1e6
                 exact = sum(finder.is_exact(g) for g in value)
                 self.status["text"] = (f"{exact} exact and {len(value) - exact} lookalike groups. "
-                                       f"Extra exact copies use {spare:,.0f} MB.")
+                                       f"Extra copies use {spare:,.0f} MB.")
             else:
                 self.status["text"] = "Stopped." if kind == "stopped" else f"Scan failed: {value}"
             self.fill_list()
@@ -160,6 +173,25 @@ class App(tk.Tk):
             text, done, total = step
             self.status["text"] = f"{text}: {done:,} of {total:,}" if total else f"{text}..."
         self.after(100, self.poll)
+
+    def sort_by(self, column):
+        if not self.groups:
+            return
+        backwards = column == "count"  # most files first
+        self.sorting = (column, not backwards if self.sorting == (column, backwards) else backwards)
+        chosen = self.tree.selection()
+        group = self.groups[int(chosen[0])] if chosen else self.groups[0]
+        self.sort_groups()
+        self.fill_list(next(n for n, g in enumerate(self.groups) if g is group))
+
+    def sort_groups(self):
+        for column, (text, _) in COLUMNS.items():
+            arrow = ""
+            if self.sorting and self.sorting[0] == column:
+                arrow = " \u25bc" if self.sorting[1] else " \u25b2"
+            self.tree.heading(column, text=text + arrow)
+        if self.sorting:
+            self.groups.sort(key=SORTS[self.sorting[0]], reverse=self.sorting[1])
 
     def fill_list(self, select=0):
         self.tree.delete(*self.tree.get_children())

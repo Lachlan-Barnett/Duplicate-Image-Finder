@@ -20,6 +20,7 @@ EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff",
 SKIP_FOLDERS = {"$recycle.bin", "system volume information", "node_modules", "appdata"}
 ONLINE_ONLY = 0x400000  # Windows marks OneDrive files that aren't downloaded; reading one downloads it
 LOOKALIKE_LIMIT = 12  # how many of the 256 fingerprint bits may differ
+COLOUR_LIMIT = 8  # how far (out of 255) any area's colour may differ in the same shot
 
 
 @dataclass
@@ -33,6 +34,8 @@ class Photo:
     height: int = 0
     phone_id: list | None = None  # set when the photo is on a phone
     converted: bool = False  # the phone sent a converted copy, not the original
+    taken: tuple | None = None  # camera and exact time, when the camera saved fractions of a second
+    colours: bytes = b""
     preview: bytes = b""  # phone photos only, so showing them doesn't read the phone again
 
 
@@ -96,12 +99,18 @@ def read_fingerprint(photo):
         source = picture_file(photo)
         with Image.open(source) as image:
             photo.width, photo.height = image.size
-            if image.getexif().get(274, 1) >= 5:  # stored sideways
+            exif = image.getexif()
+            details = exif.get_ifd(0x8769)
+            if details.get(36867) and details.get(37521):
+                photo.taken = (exif.get(272), details[36867], str(details[37521]).strip())
+            if exif.get(274, 1) >= 5:  # stored sideways
                 photo.width, photo.height = photo.height, photo.width
-            image.draft("L", (128, 128))
+            image.draft("RGB", (128, 128))
             small = ImageOps.exif_transpose(image).convert("RGBA")
             backing = Image.new("RGBA", small.size, "white")
-            grey = Image.alpha_composite(backing, small).convert("L").resize((17, 16), Image.Resampling.BOX)
+            flat = Image.alpha_composite(backing, small).convert("RGB")
+            photo.colours = flat.resize((8, 8), Image.Resampling.BOX).tobytes()
+            grey = flat.convert("L").resize((17, 16), Image.Resampling.BOX)
         if photo.phone_id:
             source.seek(0)
             with Image.open(source) as image:
@@ -126,7 +135,8 @@ def keep_order(photo):
     name = os.path.splitext(os.path.basename(photo.path))[0]
     camera_name = bool(re.fullmatch(r"(IMG|DSC|DSCN|PXL|MVIMG|\d)[\d_\-~ ]*", name, re.I))
     copy_name = bool(re.search(r"\(\d+\)$|\bcopy\b", name, re.I))
-    return (-photo.width * photo.height, copy_name, camera_name, photo.mtime, photo.path.lower())
+    converted_name = not photo.path.lower().endswith((".heic", ".heif"))  # a JPG of the same size is usually made from it
+    return (-photo.width * photo.height, converted_name, copy_name, camera_name, photo.mtime, photo.path.lower())
 
 
 def find_groups(folders, lookalikes=True, progress=lambda text, done, total: None, cancelled=lambda: False):
@@ -171,7 +181,7 @@ def find_groups(folders, lookalikes=True, progress=lambda text, done, total: Non
     for same in sets:
         for photo in same[1:]:
             photo.fingerprint, photo.width, photo.height = same[0].fingerprint, same[0].width, same[0].height
-            photo.preview = same[0].preview
+            photo.preview, photo.taken, photo.colours = same[0].preview, same[0].taken, same[0].colours
 
     if lookalikes:
         # Compare with the first picture of each group only, so a chain of small changes can't join different photos.
@@ -200,13 +210,22 @@ def is_exact(group):
     return bool(group[0].digest) and all(p.digest == group[0].digest for p in group)
 
 
+def same_photo(a, b):
+    """An exact copy, or the same shot saved in another format. Edits, crops and burst shots don't count."""
+    if a.digest and a.digest == b.digest:
+        return True
+    if not a.taken or a.taken != b.taken or a.fingerprint is None or b.fingerprint is None:
+        return False
+    return ((a.fingerprint ^ b.fingerprint).bit_count() <= LOOKALIKE_LIMIT
+            and max(abs(x - y) for x, y in zip(a.colours, b.colours)) <= COLOUR_LIMIT)
+
+
 def extra_copies(group):
-    """Every exact copy after the first of its kind. Lookalikes are never included."""
-    seen, extra = set(), []
+    """Every photo that is the same as one being kept. Photos that can't be removed are kept first."""
+    kept, extra = [p for p in group if p.converted], []
     for photo in group:
-        if photo.digest and photo.digest in seen:
-            extra.append(photo)
-        seen.add(photo.digest)
+        if not photo.converted:
+            (extra if any(same_photo(photo, k) for k in kept) else kept).append(photo)
     return extra
 
 

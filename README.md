@@ -4,7 +4,7 @@ A Windows app that finds copies of the same photo, shows them side by side and r
 
 - **Exact copies:** files with the same contents, whatever they're called.
 - **Lookalikes:** the same picture resized, re-saved or in another format. Burst shots can match too, so check them before removing any.
-- **Suggested keep:** the biggest picture, then a real name over `IMG_1234` or `photo (1)`.
+- **Suggested keep:** the biggest picture, then HEIC over JPG, then a real name over `IMG_1234` or `photo (1)`.
 - Nothing is uploaded, and nothing is removed until you confirm.
 
 ## Run it
@@ -18,7 +18,8 @@ py duplicate_image_finder.py
 
 1. **Add folder** as many times as you like, or **Add phone**, then **Scan**. Add both to compare a phone with the PC.
 2. Pick a group on the left. Double-click a photo to open it.
-3. Tick **Remove** on the ones you don't want, or use **Tick all extra exact copies**. Lookalikes are never ticked for you.
+3. Tick **Remove** on the ones you don't want, or use **Tick all extra copies**. It ticks exact copies, and the same shot saved in another format (same camera, same split second, same picture and colours). Other lookalikes are left for you to decide.
+   Click a column header to sort the list, and again to reverse it.
 4. **Remove ticked**.
 
 ## Phones
